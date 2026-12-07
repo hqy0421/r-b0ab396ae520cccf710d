@@ -32,9 +32,9 @@ class ReviewDesk:
         return self.describe(row)
 
     def list(self, clip_id=None, misses_only=False):
-        sql, args = "SELECT * FROM reviews", ()
+        sql, args = "SELECT * FROM reviews WHERE kind IS NULL OR kind = ''", ()
         if clip_id is not None:
-            sql += " WHERE clip_id = ?"
+            sql += " AND clip_id = ?"
             args = (clip_id,)
         with self.library.write() as db:
             rows = db.execute(sql + " ORDER BY id DESC", args).fetchall()

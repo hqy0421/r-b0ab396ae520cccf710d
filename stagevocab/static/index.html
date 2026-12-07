@@ -13,6 +13,7 @@
     <div class="brand">StageVocab</div>
     <div class="nav" aria-label="工作区域">
       <button id="teacher-tab" type="button" aria-pressed="true">教师工作台</button>
+      <button id="rehearsal-open" type="button">连排切词</button>
       <button id="classroom-open" type="button">课堂准备</button>
       <button id="student-tab" type="button" aria-pressed="false">分段练习</button>
     </div>
@@ -66,6 +67,11 @@
         </div>
         <div id="reviews"></div>
       </section>
+      <section class="panel">
+        <h2>连排确认</h2>
+        <p class="note">一条试片切两个词段，放松动作留空。确认后可生成按顺序判答的连排练习。</p>
+        <div id="rehearsal-reviews"></div>
+      </section>
     </section>
     <section id="student" hidden>
       <div class="intro">
@@ -90,5 +96,6 @@
     </section>
   </main>
   <dialog id="classroom-desk" aria-label="课堂准备"></dialog>
+  <dialog id="rehearsal-desk" aria-label="连排切词"></dialog>
 </body>
 </html>

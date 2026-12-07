@@ -74,7 +74,8 @@ try {
   await until(() => /StageVocab http:\/\/127\.0\.0\.1:\d+/.test(stdout), 'StageVocab HTTP service');
   const address = stdout.trim().split(' ').at(-1);
   browser = spawn(process.env.CHROMIUM_BIN ?? 'chromium', [
-    '--headless', '--disable-gpu', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+    '--headless', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0',
+    '--remote-debugging-address=127.0.0.1',
     '--window-size=1360,990', '--user-data-dir=' + join(directory, 'profile'), 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   browserClosed = new Promise(resolve => browser.once('close', resolve));

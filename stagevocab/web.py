@@ -6,18 +6,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .library import DEMOS, Library
+from .library import DEMOS, REHEARSALS, Library
 from .motion import parse_clip, phases
 from .practice import PracticeRoom
 from .review import ReviewDesk
 from .suggest import Suggestions
+from stagevocab.matching.rehearsal import RehearsalScanner
 from stagevocab.teaching.desk import Document, TeachingDesk
 from stagevocab.teaching.lessons import StaleOutline
+from stagevocab.teaching.rehearsal import RehearsalConflict, RehearsalDesk
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/studio.js": ("studio.js", "text/javascript"),
+    "/player.js": ("player.js", "text/javascript"),
+    "/rehearsal.js": ("rehearsal.js", "text/javascript"),
     "/studio.css": ("studio.css", "text/css"),
     "/classroom.css": ("classroom.css", "text/css"),
     **{"/"+name+".js":(name+".js","text/javascript") for name in
@@ -31,7 +35,9 @@ class Studio:
         self.library = Library(path)
         self.suggestions = Suggestions(self.library)
         self.reviews = ReviewDesk(self.library, self.suggestions)
-        self.practice = PracticeRoom(self.library, self.reviews, self.suggestions)
+        self.rehearsal_scanner = RehearsalScanner(self.library)
+        self.rehearsals = RehearsalDesk(self.library, self.rehearsal_scanner)
+        self.practice = PracticeRoom(self.library, self.reviews, self.suggestions, self.rehearsals)
         self.teaching = TeachingDesk(self.library)
 
     def inspect(self, clip):
@@ -47,7 +53,11 @@ class Studio:
             if path == "/api/catalog":
                 return {"words": [word.record() for word in self.library.vocabulary().values()],
                         "demos": [{"id": key, "title": row[0], "note": row[1]}
-                                  for key, row in DEMOS.items()]}
+                                  for key, row in DEMOS.items()],
+                        "rehearsals": [{"id": key, "title": row[0], "note": row[1]}
+                                       for key, row in REHEARSALS.items()]}
+            if path == "/api/rehearsals":
+                return {"rows": self.rehearsals.list(query.get("clip", [None])[0])}
             if path == "/api/reviews":
                 return self.reviews.list(query.get("clip", [None])[0],
                                          misses_only=query.get("misses") == ["1"])
@@ -65,6 +75,8 @@ class Studio:
                     return self.library.sample(key)
                 if group == "exercises":
                     return self.practice.get(int(key))
+            if len(bits) == 4 and bits[:2] == ["api", "clips"] and bits[3] == "rehearsal":
+                return self.rehearsals.suggest(bits[2])
         if method == "POST":
             if path == "/api/clips":
                 clip = parse_clip(data)
@@ -74,13 +86,18 @@ class Studio:
                 if not isinstance(clip_id, str):
                     raise ValueError("需要源片标识")
                 return self.reviews.confirm(clip_id, data.get("word_id"), data.get("rationale", ""))
+            if path == "/api/rehearsal-reviews":
+                return self.rehearsals.confirm(data)
             if path == "/api/exercises":
                 return self.practice.create(positive_int(data.get("review_id")))
             if len(bits) == 4 and bits[:2] == ["api", "exercises"] and bits[3] == "answer":
                 choice = data.get("choice")
                 if not isinstance(choice, str):
                     raise ValueError("需要一个词义选项")
-                return self.practice.answer(int(bits[2]), choice)
+                item = data.get("item")
+                if item is not None and type(item) is not int:
+                    raise ValueError("词段序号须为整数。")
+                return self.practice.answer(int(bits[2]), choice, item)
         raise KeyError("找不到页面或接口")
 
 
@@ -130,6 +147,8 @@ def handler(studio):
                 return self.send_json(404, {"error": exc.args[0]})
             except StaleOutline as exc:
                 return self.send_json(409, {"error": str(exc)})
+            except RehearsalConflict as exc:
+                return self.send_json(409, {"error": str(exc), "conflict": exc.conflict})
             except (ValueError, UnicodeError) as exc:
                 return self.send_json(400, {"error": str(exc)})
             if isinstance(data,Document):

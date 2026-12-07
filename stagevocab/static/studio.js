@@ -1,4 +1,6 @@
 import { showClassroom } from "./classroom.js";
+import { Player, button, node } from "./player.js";
+import { showRehearsal } from "./rehearsal.js";
 
 const byId = (id) => document.getElementById(id);
 const put = (id, content) => { byId(id).textContent = content; };
@@ -31,138 +33,12 @@ async function run(action) {
   }
 }
 
-function node(tag, text) {
-  const el = document.createElement(tag);
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
-function button(text, action) {
-  const el = node("button", text);
-  el.type = "button";
-  el.addEventListener("click", action);
-  return el;
-}
-
 function fill(id, values, label, value) {
   byId(id).replaceChildren(...values.map((item) => {
     const option = node("option", label(item));
     option.value = value(item);
     return option;
   }));
-}
-
-const LINKS = [
-  ["left_shoulder", "right_shoulder"], ["left_shoulder", "left_elbow"],
-  ["right_shoulder", "right_elbow"], ["left_elbow", "left_wrist"],
-  ["right_elbow", "right_wrist"], ["left_shoulder", "hip"], ["right_shoulder", "hip"],
-];
-
-class Player {
-  constructor(container, label) {
-    this.canvas = node("canvas");
-    this.canvas.width = 640;
-    this.canvas.height = 360;
-    this.canvas.setAttribute("aria-label", label);
-    this.play = button("播放", () => this.toggle());
-    this.slider = node("input");
-    this.slider.type = "range";
-    this.slider.min = 0;
-    this.slider.setAttribute("aria-label", label + "帧");
-    this.slider.addEventListener("input", () => {
-      this.pause();
-      this.window = [0, this.frames.length];
-      this.seek(Number(this.slider.value));
-    });
-    this.readout = node("output");
-    this.controls = node("div");
-    this.controls.className = "controls";
-    this.controls.append(this.play, this.slider, this.readout);
-    this.mount = byId(container);
-    this.mount.hidden = true;
-    this.mount.append(this.canvas, this.controls);
-  }
-
-  load(clip) {
-    this.pause();
-    this.frames = clip.frames;
-    this.slider.max = this.frames.length - 1;
-    this.window = [0, this.frames.length];
-    const points = this.frames.flatMap((frame) => Object.values(frame.joints));
-    const xs = points.map((p) => p[0]);
-    const ys = points.map((p) => p[1]);
-    const left = Math.min(...xs);
-    const right = Math.max(...xs);
-    const top = Math.min(...ys);
-    const bottom = Math.max(...ys);
-    const scale = Math.min(520 / Math.max(1, right - left), 270 / Math.max(1, bottom - top));
-    this.project = ([x, y]) => [320 + (x - (left + right) / 2) * scale,
-                               180 + (y - (top + bottom) / 2) * scale];
-    this.mount.hidden = false;
-    this.seek(0);
-  }
-
-  segment(start, stop) {
-    this.pause();
-    this.window = [start, stop];
-    this.seek(start);
-  }
-
-  seek(index) {
-    this.index = index;
-    this.slider.value = index;
-    const frame = this.frames[index];
-    this.readout.textContent = (index + 1) + "/" + this.frames.length + " · " + frame.at + " ms";
-    const context = this.canvas.getContext("2d");
-    context.fillStyle = "#143239";
-    context.fillRect(0, 0, 640, 360);
-    context.lineWidth = 1;
-    context.strokeStyle = "#2c4b50";
-    for (let x = 40; x < 640; x += 40) {
-      context.beginPath();
-      context.moveTo(x, 0);
-      context.lineTo(x, 360);
-      context.stroke();
-    }
-    for (const [a, b] of LINKS) {
-      context.beginPath();
-      context.moveTo(...this.project(frame.joints[a]));
-      context.lineTo(...this.project(frame.joints[b]));
-      context.strokeStyle = b === "right_wrist" ? "#fbc994" : "#a0ddcd";
-      context.lineWidth = 7;
-      context.lineCap = "round";
-      context.stroke();
-    }
-    for (const [name, point] of Object.entries(frame.joints)) {
-      context.fillStyle = name === "right_wrist" ? "#fbc994" : "#d3fff0";
-      context.beginPath();
-      context.arc(...this.project(point), name.endsWith("wrist") ? 9 : 5, 0, Math.PI * 2);
-      context.fill();
-    }
-  }
-
-  pause() {
-    clearTimeout(this.timer);
-    this.timer = null;
-    this.play.textContent = "播放";
-  }
-
-  toggle() {
-    if (this.timer) return this.pause();
-    if (this.index >= this.window[1] - 1) this.seek(this.window[0]);
-    this.play.textContent = "暂停";
-    this.tick();
-  }
-
-  tick() {
-    const next = this.index + 1;
-    if (next >= this.window[1]) return this.pause();
-    const delay = this.frames[next].at - this.frames[this.index].at;
-    this.timer = setTimeout(() => {
-      this.seek(next);
-      this.tick();
-    }, delay);
-  }
 }
 
 const source = new Player("source-player", "源片");
@@ -236,9 +112,36 @@ async function showReviews() {
   byId("reviews").replaceChildren(...(rows.length ? rows : [node("p", "暂无记录")]));
 }
 
+async function showRehearsalReviews() {
+  const records = (await api("/rehearsals")).rows;
+  const rows = records.map((record) => {
+    const box = node("article");
+    box.className = "record";
+    const words = record.entries.map((entry) => entry.word.label).join(" → ");
+    const ranges = record.entries.map((entry) =>
+      "帧 " + (entry.start + 1) + "–" + entry.stop).join("，");
+    box.append(
+      node("h3", "连排确认 #" + record.id + " · " + words),
+      node("p", ranges + " · " + record.clip_id.slice(0, 12)),
+      button("生成并打开练习", () => run(async () => {
+        const exercise = await api("/exercises", { review_id: record.id });
+        await listExercises();
+        await openExercise(exercise.id);
+        view("student");
+        status("连排练习已就绪");
+      })),
+    );
+    return box;
+  });
+  byId("rehearsal-reviews").replaceChildren(
+    ...(rows.length ? rows : [node("p", "暂无连排确认")]));
+}
+
 async function listExercises() {
   const rows = await api("/exercises");
-  fill("exercise-list", rows, (row) => "练习 #" + row.id + " · " + row.clip_id.slice(0, 8),
+  fill("exercise-list", rows,
+       (row) => "练习 #" + row.id + (row.kind === "rehearsal" ? " · 连排" : "") +
+         " · " + row.clip_id.slice(0, 8),
        (row) => row.id);
   byId("open-exercise").disabled = rows.length === 0;
 }
@@ -248,6 +151,7 @@ async function openExercise(id) {
   student.load(await api("/media/" + exercise.clip_id));
   state.exercise = exercise;
   byId("exercise-list").value = exercise.id;
+  if (exercise.kind === "rehearsal") return openRehearsalExercise(exercise);
   sections("segments", exercise.segments, student);
   byId("answers").replaceChildren(...exercise.choices.map((choice) =>
     button(choice.label, () => run(async () => {
@@ -263,6 +167,77 @@ async function openExercise(id) {
       );
     }))));
   put("feedback", "");
+}
+
+// Rehearsal exercises play only one confirmed segment per item and grade in order.
+const rehearsalResults = new Map();
+
+async function openRehearsalExercise(exercise) {
+  byId("segments").replaceChildren();
+  const answered = new Set(exercise.answered);
+  const results = rehearsalResults.get(exercise.id) ?? {};
+  const cards = exercise.items.map((item) => {
+    const card = node("article");
+    card.className = "record rehearsal-item";
+    const heading = node("h3", "第 " + (item.index + 1) + " 段 · 帧 " +
+      (item.segment.start + 1) + "–" + item.segment.stop);
+    const play = button("只播放这一段", () => student.restrict(item.segment.start, item.segment.stop));
+    const answerBox = node("div");
+    answerBox.className = "actions";
+    const stateLine = node("p");
+    card.append(heading, play, answerBox, stateLine);
+    return { item, card, answerBox, stateLine };
+  });
+  byId("answers").replaceChildren(node("p", "按确认顺序逐段作答，每段只播放自己的帧段。"),
+    ...cards.map((card) => card.card));
+
+  const renderFeedback = () => {
+    const feedback = byId("feedback");
+    feedback.replaceChildren();
+    for (const item of exercise.items) {
+      const result = results[item.index];
+      if (!result) continue;
+      const { answer, contrast } = result;
+      feedback.append(
+        node("h3", "第 " + (item.index + 1) + " 段 · " + (result.correct ? "答对了" : "再观察一次")),
+        node("p", answer.label + "：" + answer.cue),
+        node("p", contrast.rival.label + "：" + contrast.rival.cue),
+      );
+    }
+    if (answered.size === exercise.items.length) {
+      feedback.append(node("h3", "连排练习完成"));
+    }
+  };
+
+  for (const card of cards) {
+    const { item } = card;
+    if (answered.has(item.index)) {
+      card.answerBox.replaceChildren();
+      const result = results[item.index];
+      card.stateLine.textContent = result
+        ? (result.correct ? "本段答对了：" : "本段已作答，正确词义是「") +
+          result.answer.label + (result.correct ? "" : "」。")
+        : "本段已作答。";
+      continue;
+    }
+    if (item.index !== answered.size) {
+      card.answerBox.replaceChildren();
+      card.stateLine.textContent = "完成前面的词段后解锁。";
+      continue;
+    }
+    student.restrict(item.segment.start, item.segment.stop);
+    card.answerBox.replaceChildren(...item.choices.map((choice) =>
+      button(choice.label, () => run(async () => {
+        const result = await api("/exercises/" + exercise.id + "/answer",
+                                 { choice: choice.id, item: item.index });
+        results[item.index] = result;
+        rehearsalResults.set(exercise.id, results);
+        await openExercise(exercise.id);
+        status(result.correct ? "第 " + (item.index + 1) + " 段答对了" :
+          "第 " + (item.index + 1) + " 段再观察一次");
+      }))));
+  }
+  renderFeedback();
 }
 
 byId("teacher-tab").onclick = () => view("teacher");
@@ -305,9 +280,19 @@ run(async () => {
   fill("confirmed-word", [{ id: "", label: "选择词义" }, ...catalog.words],
        (word) => word.label, (word) => word.id);
   await showReviews();
+  await showRehearsalReviews();
 });
 
 byId("classroom-open").addEventListener("click", () => {
   source.pause(); reference.pause(); student.pause();
   showClassroom(byId("classroom-desk"),state.current?.id);
 });
+
+byId("rehearsal-open").addEventListener("click", () => run(async () => {
+  source.pause(); reference.pause(); student.pause();
+  const catalog = await api("/catalog");
+  showRehearsal(byId("rehearsal-desk"), {
+    vocabulary: catalog.words,
+    onConfirmed: () => run(showRehearsalReviews),
+  });
+}));

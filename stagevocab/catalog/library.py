@@ -47,6 +47,34 @@ DEMOS = {
     "single": ("单腕短片", "注意静止一侧。", "marker", 1.08, 1),
 }
 
+# Rehearsal takes combine two words in one clip with relaxation frames between.
+REHEARSALS = {
+    "duo-wing-gather": ("连排试片 · 开翼 / 合光", "两个合成词同段拍摄，中间为放松动作。", "wing", "gather"),
+    "duo-seed-marker": ("连排试片 · 留籽 / 立标", "先小幅展腕，再单腕上抬，中间放松。", "seed", "marker"),
+    "duo-gather-wing": ("连排试片 · 合光 / 开翼", "先合拢再展腕，注意两段之间的放松。", "gather", "wing"),
+    "duo-marker-shelter": ("连排试片 · 立标 / 收伞", "单腕标记后接合拢收势。", "marker", "shelter"),
+}
+REHEARSAL_GAP = 7
+
+
+def rehearsal_clip(first, second, gap=REHEARSAL_GAP):
+    """Join two synthetic words with gap stationary relaxation frames."""
+    frames = []
+    stamp = 0
+    for position, word_id in enumerate((first, second)):
+        rows = synthetic(word_id).record()["frames"]
+        base = stamp
+        for row in rows:
+            frames.append({"at": base + row["at"], "joints": row["joints"]})
+        stamp = base + rows[-1]["at"]
+        if position == 0:
+            hold = rows[-1]["joints"]
+            for _ in range(gap):
+                stamp += 75
+                frames.append({"at": stamp, "joints": hold})
+            stamp += 75
+    return parse_clip({"frames": frames})
+
 
 def synthetic(word, scale=1.0, offset=0):
     keys = KEYS[word]
@@ -90,6 +118,18 @@ class Library:
                     choice TEXT NOT NULL, correct INTEGER NOT NULL
                 );
             """)
+            self._migrate(db)
+
+    def _migrate(self, db):
+        """Add rehearsal columns to databases created by earlier versions."""
+        review_columns = {row["name"] for row in db.execute("PRAGMA table_info(reviews)")}
+        if "kind" not in review_columns:
+            db.execute("ALTER TABLE reviews ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+        if "entries" not in review_columns:
+            db.execute("ALTER TABLE reviews ADD COLUMN entries TEXT")
+        attempt_columns = {row["name"] for row in db.execute("PRAGMA table_info(attempts)")}
+        if "item" not in attempt_columns:
+            db.execute("ALTER TABLE attempts ADD COLUMN item INTEGER")
 
     @contextmanager
     def write(self):
@@ -124,6 +164,10 @@ class Library:
         return synthetic(word_id)
 
     def sample(self, name):
+        if name in REHEARSALS:
+            title, note, first, second = REHEARSALS[name]
+            clip = rehearsal_clip(first, second)
+            return {"id": self.put(clip), "title": title, "note": note, "kind": "rehearsal"}
         if name not in DEMOS:
             raise KeyError("找不到试片")
         title, note, word, scale, offset = DEMOS[name]
